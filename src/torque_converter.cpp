@@ -41,6 +41,8 @@ const int16_t TCC_MS3H_SEED_TEMP_C[4] = {20, 40, 70, 115};
 const int16_t TCC_MS3H_SEED_BASE_PRESSURE[4] = {800, 1100, 1400, 1700};
 const uint16_t TCC_MS3H_TORQUE_NM[7] = {10,  40,   80,  130,  200,  310,  550};
 const uint16_t TCC_MS3H_PRESSURE_INCREASE[7] = {0, 750, 1550, 2400, 4050, 6000, 9250};
+const uint16_t TCC_MS3H_COAST_TORQUE_NM[5] = {0, 25, 50, 75, 100};
+const uint16_t TCC_MS3H_COAST_PRESSURE[5] = {0, 150, 275, 350, 375};
 // Turbine RPM and pressure with stock B's 3x factor and the 5x test scaling applied.
 const uint16_t TCC_MS3H_SPEED_RPM[5] = {450, 600, 750, 3000, 6500};
 const uint16_t TCC_MS3H_SPEED_PRESSURE[5] = {0, 750, 1000, 1200, 1500};
@@ -337,6 +339,7 @@ void TorqueConverter::calculate_torque_correction(SensorData* sensors) {
         }
     }
     this->tcc_engine_trq = MAX(0, engine_trq);
+    this->coast_torque_nm = MAX(0, -engine_trq);
 
     
 }
@@ -437,7 +440,11 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
                 min_pressure += TCC_P_ADDER_FIRST_GEAR;
             }
         }
-        const int base_pressure = min_pressure + this->map_pressure;
+        int coast_pressure = 0;
+        if (TCC_USE_MS3H_TEST_SEED && !this->pulling) {
+            coast_pressure = interpolate_linear_array(this->coast_torque_nm, 5, TCC_MS3H_COAST_TORQUE_NM, TCC_MS3H_COAST_PRESSURE);
+        }
+        const int base_pressure = min_pressure + this->map_pressure + coast_pressure;
         const int previous_coast_i_remainder = this->coast_i_remainder;
 
         bool is_adaptable = TCC_CURRENT_SETTINGS.adapt_enable && !is_shifting;
@@ -531,7 +538,7 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
                 StoredMap* map = this->get_tcc_adapt_map(current_g);
                 if (nullptr != map) {
                     // Correction pressure to reduce reliance on PID
-                    int new_value = MAX(0, this->tcc_commanded_pressure - min_pressure);
+                    int new_value = MAX(0, this->tcc_commanded_pressure - min_pressure - coast_pressure);
                     int x_idx = 0;
                     int y_idx = 0;
                     for (int i = 1; i < 6; i++) {
