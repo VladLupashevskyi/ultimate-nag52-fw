@@ -37,11 +37,13 @@ const uint16_t TCC_P_ADDER_FIRST_GEAR = 150;
 
 // A034 ms3h nominal pressure on Ultimate's PWM lookup scale (5x BA0P).
 const bool TCC_USE_MS3H_TEST_SEED = true;
-const uint16_t TCC_MS3H_SEED_REFERENCE_RPM = 1500;
 const int16_t TCC_MS3H_SEED_TEMP_C[4] = {20, 40, 70, 115};
 const int16_t TCC_MS3H_SEED_BASE_PRESSURE[4] = {800, 1100, 1400, 1700};
 const uint16_t TCC_MS3H_TORQUE_NM[7] = {10,  40,   80,  130,  200,  310,  550};
 const uint16_t TCC_MS3H_PRESSURE_INCREASE[7] = {0, 750, 1550, 2400, 4050, 6000, 9250};
+// Turbine RPM and pressure with stock B's 3x factor and the 5x test scaling applied.
+const uint16_t TCC_MS3H_SPEED_RPM[5] = {450, 600, 750, 3000, 6500};
+const uint16_t TCC_MS3H_SPEED_PRESSURE[5] = {0, 750, 1000, 1200, 1500};
 
 const int16_t TCC_PID_X[5] = {-20, 0, 100, 250, 500};
 const int16_t TCC_PID_PZ_PULL[5] = {20, 10, 0, 0, 0};
@@ -61,14 +63,13 @@ TorqueConverter::TorqueConverter(uint16_t max_gb_rating)  {
     const int16_t* default_adapt_map = TCC_ADAPT_MAP_Z;
     const int16_t* default_adapt_map_d1 = TCC_ADAPT_MAP_Z;
     if (TCC_USE_MS3H_TEST_SEED) {
-        // Leave room for the pressure adder already applied at the reference turbine speed.
-        const int16_t reference_adder = interpolate_linear_array(TCC_MS3H_SEED_REFERENCE_RPM, 5, TCC_P_ADDER_X, TCC_P_ADDER_Z);
+        // Seed the nominal pressure table; the stock speed contribution is applied at runtime.
         for (uint8_t y = 0; y < 6; ++y) {
             const int16_t base_pressure = interpolate_linear_array(TCC_ADAPT_MAP_Y[y], 4, TCC_MS3H_SEED_TEMP_C, TCC_MS3H_SEED_BASE_PRESSURE);
             for (uint8_t x = 0; x < 6; ++x) {
                 const uint16_t torque_nm = this->rated_max_torque * TCC_ADAPT_MAP_X[x] / 100;
                 const int16_t pressure_increase = interpolate_linear_array(torque_nm, 7, TCC_MS3H_TORQUE_NM, TCC_MS3H_PRESSURE_INCREASE);
-                const int16_t map_pressure = base_pressure + pressure_increase - reference_adder;
+                const int16_t map_pressure = base_pressure + pressure_increase;
                 this->ms3h_default_map[y * 6 + x] = map_pressure;
                 this->ms3h_default_map_d1[y * 6 + x] = map_pressure - TCC_P_ADDER_FIRST_GEAR;
             }
@@ -425,6 +426,14 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
         // Slipping (Steady)
         this->tcc_shift_pressure = 0;
         this->map_pressure = this->get_tcc_adapt_map_pressure(current_g, sd);
+        int min_pressure = this->min_tcc_pressure;
+        if (TCC_USE_MS3H_TEST_SEED) {
+            min_pressure = interpolate_linear_array(sd->input_rpm, 5, TCC_MS3H_SPEED_RPM, TCC_MS3H_SPEED_PRESSURE);
+            if (current_g == GearboxGear::First) {
+                min_pressure += TCC_P_ADDER_FIRST_GEAR;
+            }
+        }
+        const int base_pressure = min_pressure + this->map_pressure;
         const int previous_coast_i_remainder = this->coast_i_remainder;
 
         bool is_adaptable = TCC_CURRENT_SETTINGS.adapt_enable && !is_shifting;
@@ -486,7 +495,6 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
                 this->fill_stage = TccFillStage::Handoff;
                 this->fill_stage_ticks = this->timer_fill_handoff;
                 // Match the last fill command first, then approach the normal base pressure.
-                const int base_pressure = this->min_tcc_pressure + this->map_pressure;
                 int handoff_pressure = previous_pressure;
                 if (!was_open) {
                     const int bounded_base = MIN(MAX_TCC_COMMAND_PRESSURE, MAX(0, base_pressure));
@@ -502,7 +510,7 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
             this->pid_i_val = 0;
             this->pid_i_val_old = 0;
         }
-        this->tcc_commanded_pressure = this->pid_pressure + this->min_tcc_pressure + this->map_pressure;
+        this->tcc_commanded_pressure = this->pid_pressure + base_pressure;
 
         if (this->tcc_commanded_pressure > MAX_TCC_COMMAND_PRESSURE || this->tcc_commanded_pressure < 0) {
             is_adaptable = false;
@@ -519,7 +527,7 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
                 StoredMap* map = this->get_tcc_adapt_map(current_g);
                 if (nullptr != map) {
                     // Correction pressure to reduce reliance on PID
-                    int new_value = MAX(0, this->tcc_commanded_pressure - this->min_tcc_pressure);
+                    int new_value = MAX(0, this->tcc_commanded_pressure - min_pressure);
                     int x_idx = 0;
                     int y_idx = 0;
                     for (int i = 1; i < 6; i++) {
