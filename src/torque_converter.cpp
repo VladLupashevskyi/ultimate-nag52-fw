@@ -33,6 +33,15 @@ const uint16_t SLIP_Z_COAST[5] = {  70,   40,   40,   10,   10};
 
 const uint16_t TCC_P_ADDER_X[5] = {600, 750,  990, 1500, 6000};
 const uint16_t TCC_P_ADDER_Z[5] = {  0,  50,  100,  200,  200};
+const uint16_t TCC_P_ADDER_FIRST_GEAR = 150;
+
+// A034 ms3h nominal pressure on Ultimate's PWM lookup scale (5x BA0P).
+const bool TCC_USE_MS3H_TEST_SEED = true;
+const uint16_t TCC_MS3H_SEED_REFERENCE_RPM = 1500;
+const int16_t TCC_MS3H_SEED_TEMP_C[4] = {20, 40, 70, 115};
+const int16_t TCC_MS3H_SEED_BASE_PRESSURE[4] = {800, 1100, 1400, 1700};
+const uint16_t TCC_MS3H_TORQUE_NM[7] = {10,  40,   80,  130,  200,  310,  550};
+const uint16_t TCC_MS3H_PRESSURE_INCREASE[7] = {0, 750, 1550, 2400, 4050, 6000, 9250};
 
 const int16_t TCC_PID_X[5] = {-20, 0, 100, 250, 500};
 const int16_t TCC_PID_PZ_PULL[5] = {20, 10, 0, 0, 0};
@@ -49,37 +58,54 @@ TorqueConverter::TorqueConverter(uint16_t max_gb_rating)  {
         this->rated_max_torque = TCC_CURRENT_SETTINGS.tcc_max_trq_override;
     }
 
-    this->tcc_adapt_map_d1 = new StoredMap(NVS_KEY_TCC_ADAPT_MAP_1, TCC_ADAPT_MAP_Z_SIZE, TCC_ADAPT_MAP_X, TCC_ADAPT_MAP_Y, 6, 6, TCC_ADAPT_MAP_Z);
+    const int16_t* default_adapt_map = TCC_ADAPT_MAP_Z;
+    const int16_t* default_adapt_map_d1 = TCC_ADAPT_MAP_Z;
+    if (TCC_USE_MS3H_TEST_SEED) {
+        // Leave room for the pressure adder already applied at the reference turbine speed.
+        const int16_t reference_adder = interpolate_linear_array(TCC_MS3H_SEED_REFERENCE_RPM, 5, TCC_P_ADDER_X, TCC_P_ADDER_Z);
+        for (uint8_t y = 0; y < 6; ++y) {
+            const int16_t base_pressure = interpolate_linear_array(TCC_ADAPT_MAP_Y[y], 4, TCC_MS3H_SEED_TEMP_C, TCC_MS3H_SEED_BASE_PRESSURE);
+            for (uint8_t x = 0; x < 6; ++x) {
+                const uint16_t torque_nm = this->rated_max_torque * TCC_ADAPT_MAP_X[x] / 100;
+                const int16_t pressure_increase = interpolate_linear_array(torque_nm, 7, TCC_MS3H_TORQUE_NM, TCC_MS3H_PRESSURE_INCREASE);
+                const int16_t map_pressure = base_pressure + pressure_increase - reference_adder;
+                this->ms3h_default_map[y * 6 + x] = map_pressure;
+                this->ms3h_default_map_d1[y * 6 + x] = map_pressure - TCC_P_ADDER_FIRST_GEAR;
+            }
+        }
+        default_adapt_map = this->ms3h_default_map;
+        default_adapt_map_d1 = this->ms3h_default_map_d1;
+    }
+
+    this->tcc_adapt_map_d1 = new StoredMap(NVS_KEY_TCC_ADAPT_MAP_1, TCC_ADAPT_MAP_Z_SIZE, TCC_ADAPT_MAP_X, TCC_ADAPT_MAP_Y, 6, 6, default_adapt_map_d1);
     if (this->tcc_adapt_map_d1->init_status() != ESP_OK) {
         delete this->tcc_adapt_map_d1;
         this->tcc_adapt_map_d1 = nullptr;
     }
 
-    this->tcc_adapt_map_d2 = new StoredMap(NVS_KEY_TCC_ADAPT_MAP_2, TCC_ADAPT_MAP_Z_SIZE, TCC_ADAPT_MAP_X, TCC_ADAPT_MAP_Y, 6, 6, TCC_ADAPT_MAP_Z);
+    this->tcc_adapt_map_d2 = new StoredMap(NVS_KEY_TCC_ADAPT_MAP_2, TCC_ADAPT_MAP_Z_SIZE, TCC_ADAPT_MAP_X, TCC_ADAPT_MAP_Y, 6, 6, default_adapt_map);
     if (this->tcc_adapt_map_d2->init_status() != ESP_OK) {
         delete this->tcc_adapt_map_d2;
         this->tcc_adapt_map_d2 = nullptr;
     }
 
-    this->tcc_adapt_map_d3 = new StoredMap(NVS_KEY_TCC_ADAPT_MAP_3, TCC_ADAPT_MAP_Z_SIZE, TCC_ADAPT_MAP_X, TCC_ADAPT_MAP_Y, 6, 6, TCC_ADAPT_MAP_Z);
+    this->tcc_adapt_map_d3 = new StoredMap(NVS_KEY_TCC_ADAPT_MAP_3, TCC_ADAPT_MAP_Z_SIZE, TCC_ADAPT_MAP_X, TCC_ADAPT_MAP_Y, 6, 6, default_adapt_map);
     if (this->tcc_adapt_map_d3->init_status() != ESP_OK) {
         delete this->tcc_adapt_map_d3;
         this->tcc_adapt_map_d3 = nullptr;
     }
 
-    this->tcc_adapt_map_d4 = new StoredMap(NVS_KEY_TCC_ADAPT_MAP_4, TCC_ADAPT_MAP_Z_SIZE, TCC_ADAPT_MAP_X, TCC_ADAPT_MAP_Y, 6, 6, TCC_ADAPT_MAP_Z);
+    this->tcc_adapt_map_d4 = new StoredMap(NVS_KEY_TCC_ADAPT_MAP_4, TCC_ADAPT_MAP_Z_SIZE, TCC_ADAPT_MAP_X, TCC_ADAPT_MAP_Y, 6, 6, default_adapt_map);
     if (this->tcc_adapt_map_d4->init_status() != ESP_OK) {
         delete this->tcc_adapt_map_d4;
         this->tcc_adapt_map_d4 = nullptr;
     }
 
-    this->tcc_adapt_map_d5 = new StoredMap(NVS_KEY_TCC_ADAPT_MAP_5, TCC_ADAPT_MAP_Z_SIZE, TCC_ADAPT_MAP_X, TCC_ADAPT_MAP_Y, 6, 6, TCC_ADAPT_MAP_Z);
+    this->tcc_adapt_map_d5 = new StoredMap(NVS_KEY_TCC_ADAPT_MAP_5, TCC_ADAPT_MAP_Z_SIZE, TCC_ADAPT_MAP_X, TCC_ADAPT_MAP_Y, 6, 6, default_adapt_map);
     if (this->tcc_adapt_map_d5->init_status() != ESP_OK) {
         delete this->tcc_adapt_map_d5;
         this->tcc_adapt_map_d5 = nullptr;
     }
-
-
 
     this->slip_rpm_target_map = new StoredMap(NVS_KEY_TCC_SLIP_TARGET_MAP, TCC_RPM_TARGET_MAP_SIZE, rpm_map_x_headers, rpm_map_y_headers, 11, 8, TCC_RPM_TARGET_MAP);
     if (this->slip_rpm_target_map->init_status() != ESP_OK) {
@@ -179,7 +205,7 @@ void TorqueConverter::calculate_min_pressure(SensorData* sensors, GearboxGear cu
     int min = 0;
     min = (int)interpolate_linear_array(sensors->input_rpm, 5, TCC_P_ADDER_X, TCC_P_ADDER_Z);
     if (GearboxGear::First == current_g) {
-        min += 150;
+        min += TCC_P_ADDER_FIRST_GEAR;
     }
     this->min_tcc_pressure = min;
 }
