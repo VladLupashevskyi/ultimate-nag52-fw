@@ -189,6 +189,7 @@ class TorqueConverter {
         uint16_t clutch_torque = 0;
         uint16_t tcc_engine_trq = 0;
         uint16_t coast_torque_nm = 0;
+        uint32_t last_coast_log_ms = 0;
 
         uint8_t timer_inc_slip = 0;
         uint8_t timer_till_adapt = 0;

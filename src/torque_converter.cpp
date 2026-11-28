@@ -443,6 +443,12 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
         int coast_pressure = 0;
         if (TCC_USE_MS3H_TEST_SEED && !this->pulling) {
             coast_pressure = interpolate_linear_array(this->coast_torque_nm, 5, TCC_MS3H_COAST_TORQUE_NM, TCC_MS3H_COAST_PRESSURE);
+            const uint32_t now = esp_log_timestamp();
+            if (now - this->last_coast_log_ms >= 500) {
+                ESP_LOGI("TCC", "Coast torque %u Nm, pressure addition %d mbar, speed pressure %d mbar",
+                         (unsigned)this->coast_torque_nm, coast_pressure, min_pressure);
+                this->last_coast_log_ms = now;
+            }
         }
         const int base_pressure = min_pressure + this->map_pressure + coast_pressure;
         const int previous_coast_i_remainder = this->coast_i_remainder;
