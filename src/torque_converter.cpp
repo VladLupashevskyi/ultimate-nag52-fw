@@ -298,11 +298,15 @@ void TorqueConverter::calculate_torque_correction(SensorData* sensors) {
 
     int engine_trq = sensors->converted_torque - corr_torque;
 
-    int lambda_targ = (((int)sensors->input_rpm)*1000) / (int)(sensors->input_rpm + this->slip_target);
-    int pump_trq_targ = (int)interpolate_linear_array((uint16_t)lambda_targ, 11, TCC_CFG_PTR->pump_map_x, TCC_CFG_PTR->pump_map_z);
-    int x = sensors->input_rpm + this->slip_target;
-    pump_trq_targ *= ((x*x) / 10000);
-    pump_trq_targ /= 10000;
+    const int signed_slip_target = this->pulling ? this->slip_target : -(int)this->slip_target;
+    const int target_engine_rpm = sensors->input_rpm + signed_slip_target;
+    int pump_trq_targ = 0;
+    if (target_engine_rpm > 0) {
+        const uint16_t speed_ratio = MIN(UINT16_MAX, ((int)sensors->input_rpm * 1000) / target_engine_rpm);
+        const int pump_coefficient = interpolate_linear_array(speed_ratio, 11, TCC_CFG_PTR->pump_map_x, TCC_CFG_PTR->pump_map_z);
+        const int64_t rpm_squared = (int64_t)target_engine_rpm * target_engine_rpm;
+        pump_trq_targ = (pump_coefficient * (rpm_squared / 10000)) / 10000;
+    }
 
 
     int pedal_spd_abs = abs(sensors->pedal_delta_per_second);
