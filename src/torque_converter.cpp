@@ -207,7 +207,6 @@ void TorqueConverter::fill_tcc(GearboxGear g, SensorData* sd) {
     int end = MAX(this->map_pressure, 0);
     if (0 == this->command_p_stage) {
         // Init
-        this->tcc_shift_pressure = TCC_CURRENT_SETTINGS.prefill_pressure + this->min_tcc_pressure;
         this->timer_command_p = TCC_CURRENT_SETTINGS.prefill_cycles/2;
         this->command_p_stage = 1;
         this->observed_fill_time = 0;
@@ -219,7 +218,7 @@ void TorqueConverter::fill_tcc(GearboxGear g, SensorData* sd) {
         this->fill_stage_ticks = this->timer_command_p;
     }
     if (1 == this->command_p_stage) {
-        this->tcc_shift_pressure = TCC_CURRENT_SETTINGS.prefill_pressure + this->min_tcc_pressure;
+        this->tcc_shift_pressure = TCC_CURRENT_SETTINGS.prefill_pressure + (TCC_USE_MS3H_TEST_SEED ? 0 : this->min_tcc_pressure);
         if (0 == this->timer_command_p) {
             this->command_p_stage = 2;
             this->timer_command_p = TCC_CURRENT_SETTINGS.prefill_cycles/2;
