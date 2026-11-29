@@ -281,8 +281,9 @@ uint16_t TorqueConverter::calculate_slip_target(SensorData* sensors, TccReqState
 }
 
 void TorqueConverter::calculate_min_pressure(SensorData* sensors, GearboxGear current_g) {
-    int min = 0;
-    min = (int)interpolate_linear_array(sensors->input_rpm, 5, TCC_P_ADDER_X, TCC_P_ADDER_Z);
+    int min = (int)interpolate_linear_array(sensors->input_rpm, 5,
+        TCC_USE_MS3H_TEST_SEED ? TCC_MS3H_SPEED_RPM : TCC_P_ADDER_X,
+        TCC_USE_MS3H_TEST_SEED ? TCC_MS3H_SPEED_PRESSURE : TCC_P_ADDER_Z);
     if (GearboxGear::First == current_g) {
         min += TCC_P_ADDER_FIRST_GEAR;
     }
@@ -497,12 +498,6 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
         this->tcc_shift_pressure = 0;
         this->map_pressure = this->get_tcc_adapt_map_pressure(current_g, sd);
         int min_pressure = this->min_tcc_pressure;
-        if (TCC_USE_MS3H_TEST_SEED) {
-            min_pressure = interpolate_linear_array(sd->input_rpm, 5, TCC_MS3H_SPEED_RPM, TCC_MS3H_SPEED_PRESSURE);
-            if (current_g == GearboxGear::First) {
-                min_pressure += TCC_P_ADDER_FIRST_GEAR;
-            }
-        }
         int coast_pressure = 0;
         if (TCC_USE_MS3H_TEST_SEED && !this->pulling) {
             coast_pressure = interpolate_linear_array(this->coast_torque_nm, 5, TCC_MS3H_COAST_TORQUE_NM, TCC_MS3H_COAST_PRESSURE);
