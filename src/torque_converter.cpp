@@ -92,7 +92,9 @@ const int16_t TCC_PID_PZ_PULL[5] = {20, 10, 0, 0, 0};
 const int16_t TCC_PID_IZ_PULL[5] = {300, 200, 100, 30, 3};
 
 const int16_t TCC_PID_PZ_PUSH[5] = {50, 50, 75, 100, 125};
-const int16_t TCC_PID_IZ_PUSH[5] = {300, 20, 5, 2, 2};
+// Stock EGS52 B coast PI calibration for selector 02.
+const int16_t TCC_PID_IX_PUSH[5] = {-25, 0, 50, 100, 200};
+const int16_t TCC_PID_IZ_PUSH[5] = {50, 250, 75, 50, 5};
 const int TCC_COAST_I_DIVISOR = 500; // 100 * 100 / 20 ms
 
 TorqueConverter::TorqueConverter(uint16_t max_gb_rating)  {
@@ -529,7 +531,7 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
                 }
             } else {
                 pid_p_weight = (int)interpolate_linear_array(slip_delta, 5, TCC_PID_X, TCC_PID_PZ_PUSH);
-                pid_i_weight = (int)interpolate_linear_array(slip_delta, 5, TCC_PID_X, TCC_PID_IZ_PUSH);
+                pid_i_weight = (int)interpolate_linear_array(slip_delta, 5, TCC_PID_IX_PUSH, TCC_PID_IZ_PUSH);
             }
             // PID handling when shifting
             if (this->is_shifting) {
