@@ -327,10 +327,8 @@ const int16_t R_DOWNSHIFT_TIME_MAP[] = { // Value = Target time in ms to shift (
 
 /** TCC Slip maps */
 
-// VALUES (Target TCC slip):
-// Values <=10 - Sets TCC is closed
-// Values > 100 - Sets TCC is open
-// Values between 10 and 100 - Tcc is slipping with desired target slip
+// Requested TCC slip in rpm. Legacy control also uses this target to apply
+// below 100 rpm and release above 110 rpm.
 const int16_t TCC_RPM_TARGET_MAP[TCC_RPM_TARGET_MAP_SIZE] = {
     /*  0    10   20   30   40   50   60   70   80   90   100 <- Pedal pos (%) */
         200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, // Input 1000 RPM

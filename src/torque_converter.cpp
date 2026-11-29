@@ -22,6 +22,7 @@ const int16_t rpm_map_x_headers[11] = {0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 100
 const int16_t rpm_map_y_headers[8] = {1000, 1200, 1400, 1600, 1800, 2000, 4000, 6000}; // RPM
 const uint16_t MAX_TCC_P_SAMPLE_COUNT = 20; // 400ms
 const int16_t SLIP_V_WHEN_OPEN = 100; // 100RPM is the threshold for when we start to activate the converter clutch
+const int16_t TCC_PEDAL_PRESSURE_MAX_SLIP = 100; // Measured slip limit for the pedal-rate pressure correction
 const int16_t SLIP_V_WHEN_LOCKED = 10; // 10RPM for locking (Means we can monitor for over locking)
 const int16_t SLIP_V_OVERLOCKED = SLIP_V_WHEN_LOCKED/2;
 const int16_t SLIP_V_UNDERLOCKED = SLIP_V_WHEN_LOCKED*2;
@@ -46,6 +47,45 @@ const uint16_t TCC_MS3H_COAST_PRESSURE[5] = {0, 150, 275, 350, 375};
 // Turbine RPM and pressure with stock B's 3x factor and the 5x test scaling applied.
 const uint16_t TCC_MS3H_SPEED_RPM[5] = {450, 600, 750, 3000, 6500};
 const uint16_t TCC_MS3H_SPEED_PRESSURE[5] = {0, 750, 1000, 1200, 1500};
+
+// Switch the engagement test independently of the MS3H pressure calibration.
+const bool TCC_USE_MS3H_ENGAGEMENT_CURVES = true;
+
+struct TccOutputSpeedCurve {
+    uint8_t pedal_percent[9];
+    uint8_t speed_steps[9];
+};
+
+// A034 selector 0x0A = 01, in D1 through D5 order. Stock interpolates the
+// byte ordinates before converting them to output rpm with these factors.
+const uint8_t TCC_MS3H_OUTPUT_RPM_PER_STEP[5] = {15, 15, 25, 25, 25};
+const TccOutputSpeedCurve TCC_MS3H_APPLY_SPEED[5] = {
+    {{0, 25, 35, 45, 56, 85, 90, 95, 100}, {30, 30, 37,  45,  45,  45,  45,  45,  45}},
+    {{0, 25, 35, 45, 56, 85, 90, 95, 100}, {48, 48, 60,  73,  73,  73,  73,  73,  73}},
+    {{0, 26, 35, 45, 56, 85, 90, 95, 100}, {43, 43, 59,  77,  89,  89,  89,  89,  89}},
+    {{0, 21, 34, 45, 56, 85, 90, 95, 100}, {52, 52, 82,  95, 107, 107, 107, 107, 107}},
+    {{0, 21, 34, 45, 56, 85, 90, 95, 100}, {63, 63, 99, 114, 129, 129, 129, 129, 129}},
+};
+const TccOutputSpeedCurve TCC_MS3H_RELEASE_SPEED[5] = {
+    {{0, 25, 35, 45, 56, 85, 90, 95, 100}, {18, 18, 23, 28,  28,  28,  28,  28,  28}},
+    {{0, 25, 35, 45, 56, 85, 90, 95, 100}, {30, 30, 37, 45,  45,  45,  45,  45,  45}},
+    {{0, 25, 35, 45, 56, 85, 90, 95, 100}, {29, 29, 36, 44,  44,  44,  44,  44,  44}},
+    {{0, 26, 35, 45, 56, 85, 90, 95, 100}, {43, 43, 59, 77,  89,  89,  89,  89,  89}},
+    {{0, 21, 34, 45, 56, 85, 90, 95, 100}, {52, 52, 82, 95, 107, 107, 107, 107, 107}},
+};
+
+static uint16_t get_tcc_output_speed(const TccOutputSpeedCurve& curve, uint8_t pedal_percent, uint8_t rpm_per_step) {
+    uint16_t lower = 0;
+    uint16_t upper = 0;
+    search_value(pedal_percent, curve.pedal_percent, 9, &lower, &upper);
+    int speed_steps = curve.speed_steps[lower];
+    if (lower != upper) {
+        const int step_delta = curve.speed_steps[upper] - speed_steps;
+        speed_steps += step_delta * (pedal_percent - curve.pedal_percent[lower])
+                     / (curve.pedal_percent[upper] - curve.pedal_percent[lower]);
+    }
+    return speed_steps * rpm_per_step;
+}
 
 const int16_t TCC_PID_X[5] = {-20, 0, 100, 250, 500};
 const int16_t TCC_PID_PZ_PULL[5] = {20, 10, 0, 0, 0};
@@ -348,6 +388,31 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
     const bool was_open = this->current_tcc_state == InternalTccState::Open;
     this->calculate_min_pressure(sd, current_g);
     bool should_open = engine_requests_open;
+    const bool gear_disabled = (current_g == GearboxGear::First && !TCC_CURRENT_SETTINGS.enable_d1)
+                            || (current_g == GearboxGear::Second && !TCC_CURRENT_SETTINGS.enable_d2)
+                            || (current_g == GearboxGear::Third && !TCC_CURRENT_SETTINGS.enable_d3)
+                            || (current_g == GearboxGear::Fourth && !TCC_CURRENT_SETTINGS.enable_d4)
+                            || (current_g == GearboxGear::Fifth && !TCC_CURRENT_SETTINGS.enable_d5);
+    const bool use_ms3h_curves = TCC_USE_MS3H_TEST_SEED && TCC_USE_MS3H_ENGAGEMENT_CURVES;
+    bool apply_allowed = false;
+    bool release_requested = false;
+    if (use_ms3h_curves) {
+        if (gear_disabled || current_g < GearboxGear::First || current_g > GearboxGear::Fifth) {
+            should_open = true;
+        } else {
+            const uint8_t gear_index = (uint8_t)current_g - (uint8_t)GearboxGear::First;
+            const uint8_t pedal_percent = (sd->pedal_pos * 100) / 250;
+            const uint8_t rpm_per_step = TCC_MS3H_OUTPUT_RPM_PER_STEP[gear_index];
+            apply_allowed = sd->output_rpm > get_tcc_output_speed(TCC_MS3H_APPLY_SPEED[gear_index], pedal_percent, rpm_per_step);
+            release_requested = sd->output_rpm < get_tcc_output_speed(TCC_MS3H_RELEASE_SPEED[gear_index], pedal_percent, rpm_per_step);
+        }
+    } else {
+        if (gear_disabled) {
+            this->slip_target = SLIP_V_WHEN_OPEN * 2;
+        }
+        apply_allowed = this->slip_target < SLIP_V_WHEN_OPEN;
+        release_requested = this->slip_target > SLIP_V_WHEN_OPEN * 1.1;
+    }
     // Temperature processing
     if (InternalTccState::Open == this->current_tcc_state) {
         if (sd->atf_temp < -10 || sd->atf_temp > 200) {
@@ -375,18 +440,17 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
         // Open
         this->pid_i_val = 0;
         this->command_p_stage = 0;
-        // TODO - Engagement RPM is different to slip target RPM threshold
-        if (slip_target < SLIP_V_WHEN_OPEN && !should_open && !is_shifting && this->timer_block_slipping == 0) {
+        if (apply_allowed && !should_open && !is_shifting && this->timer_block_slipping == 0) {
             this->target_tcc_state = InternalTccState::Slipping;
             // Start filling!
             this->fill_tcc(current_g, sd);
         }
     } else if (this->current_tcc_state == InternalTccState::Open && this->target_tcc_state == InternalTccState::Slipping) {
         // Open -> Slipping
-        if (slip_target > SLIP_V_WHEN_OPEN*1.1 || should_open || is_shifting) {
+        if (release_requested || should_open || is_shifting) {
             if (is_shifting) {
                 this->record_fill_exit(TccFillExitReason::ShiftStarted);
-            } else if (should_open) {
+            } else if (should_open || use_ms3h_curves) {
                 this->record_fill_exit(TccFillExitReason::OpenCondition);
             } else {
                 this->record_fill_exit(TccFillExitReason::SlipTarget);
@@ -398,7 +462,7 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
         }
     } else if (this->current_tcc_state == InternalTccState::Slipping && this->target_tcc_state == InternalTccState::Slipping) {
         // Slipping
-        if (slip_target > SLIP_V_WHEN_OPEN*1.1 || should_open) {
+        if (release_requested || should_open) {
             this->target_tcc_state = InternalTccState::Open;
             this->timer_block_slipping = 10;
         }
@@ -492,7 +556,7 @@ void TorqueConverter::process_open_or_slip_state(SensorData* sd, GearboxGear cur
                 }
             }
             // Dynamic PID modifier
-            if (this->actual_slip_abs < SLIP_V_WHEN_OPEN) {
+            if (this->actual_slip_abs < TCC_PEDAL_PRESSURE_MAX_SLIP) {
                 if (sd->pedal_delta_per_second > 20) {
                     if (!fill_handoff) {
                         this->pid_i_val -= sd->pedal_delta_per_second;
@@ -664,19 +728,8 @@ void TorqueConverter::update(GearboxGear curr_gear, GearboxGear targ_gear, Press
     const TccReqState engine_request = egs_can_hal->get_engine_tcc_override_request(100);
     const bool engine_requests_open = TCC_CURRENT_SETTINGS.react_on_engine_open_request &&
                                       engine_request == TccReqState::Open;
-    GearboxGear cmp_gear = curr_gear;
     this->slip_target = this->calculate_slip_target(sensors, engine_request);
-    // TCC Disable check
-    if (
-        ((cmp_gear == GearboxGear::First && !TCC_CURRENT_SETTINGS.enable_d1)||
-        (cmp_gear == GearboxGear::Second && !TCC_CURRENT_SETTINGS.enable_d2)||
-        (cmp_gear == GearboxGear::Third && !TCC_CURRENT_SETTINGS.enable_d3) ||
-        (cmp_gear == GearboxGear::Fourth && !TCC_CURRENT_SETTINGS.enable_d4)||
-        (cmp_gear == GearboxGear::Fifth && !TCC_CURRENT_SETTINGS.enable_d5))
-    ) {
-        this->slip_target = SLIP_V_WHEN_OPEN*2; // 200RPM = Way out of open range
-    }
-    this->process_open_or_slip_state(sensors, cmp_gear, engine_requests_open, pm->get_targ_tcc_pressure());
+    this->process_open_or_slip_state(sensors, curr_gear, engine_requests_open, pm->get_targ_tcc_pressure());
 
     if (is_shifting) {
         this->timer_till_pid = 50;
