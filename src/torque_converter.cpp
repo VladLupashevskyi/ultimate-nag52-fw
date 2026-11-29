@@ -35,17 +35,16 @@ const uint16_t TCC_P_ADDER_X[5] = {600, 750,  990, 1500, 6000};
 const uint16_t TCC_P_ADDER_Z[5] = {  0,  50,  100,  200,  200};
 const uint16_t TCC_P_ADDER_FIRST_GEAR = 150;
 
-// A034 ms3h nominal pressure on Ultimate's PWM lookup scale (5x BA0P).
 const bool TCC_USE_MS3H_TEST_SEED = true;
-const int16_t TCC_MS3H_SEED_TEMP_C[4] = {20, 40, 70, 115};
-const int16_t TCC_MS3H_SEED_BASE_PRESSURE[4] = {800, 1100, 1400, 1700};
-const uint16_t TCC_MS3H_TORQUE_NM[7] = {10,  40,   80,  130,  200,  310,  550};
-const uint16_t TCC_MS3H_PRESSURE_INCREASE[7] = {0, 750, 1550, 2400, 4050, 6000, 9250};
-const uint16_t TCC_MS3H_COAST_TORQUE_NM[5] = {0, 25, 50, 75, 100};
-const uint16_t TCC_MS3H_COAST_PRESSURE[5] = {0, 150, 275, 350, 375};
+const int16_t TCC_MS3H_SEED_TEMP_C[4] = {10, 40, 60, 100};
+const int16_t TCC_MS3H_SEED_BASE_PRESSURE[4] = {1500, 1800, 2100, 2400};
+const uint16_t TCC_MS3H_TORQUE_NM[7] = {10,  60,  100,  150,  200,  300,  600};
+const uint16_t TCC_MS3H_PRESSURE_INCREASE[7] = {0, 600, 1200, 1800, 3600, 6600, 9600};
+const uint16_t TCC_MS3H_COAST_TORQUE_NM[5] = {0, 10, 40, 70, 100};
+const uint16_t TCC_MS3H_COAST_PRESSURE[5] = {0, 0, 500, 1000, 1500};
 // Turbine RPM and pressure with stock B's 3x factor and the 5x test scaling applied.
-const uint16_t TCC_MS3H_SPEED_RPM[5] = {450, 600, 750, 3000, 6500};
-const uint16_t TCC_MS3H_SPEED_PRESSURE[5] = {0, 750, 1000, 1200, 1500};
+const uint16_t TCC_MS3H_SPEED_RPM[5] = {750, 990, 1200, 2010, 6000};
+const uint16_t TCC_MS3H_SPEED_PRESSURE[5] = {750, 945, 1005, 1005, 1005};
 
 const int16_t TCC_PID_X[5] = {-20, 0, 100, 250, 500};
 const int16_t TCC_PID_PZ_PULL[5] = {20, 10, 0, 0, 0};
